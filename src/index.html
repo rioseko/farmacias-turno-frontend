@@ -19,8 +19,8 @@
   <script>
     (function() {
       try {
-        var t = localStorage.getItem('theme');
-        if (t === 'dark') {
+        var t = localStorage.getItem('tema-elegido') || (localStorage.getItem('theme') === 'dark' ? 'dark' : '');
+        if (t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) {
           document.documentElement.classList.add('dark');
         }
       } catch(e) {}
@@ -28,21 +28,21 @@
   </script>
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Consulta la farmacia de turno en Temuco hoy en Temuco con direccion, telefono, horario, mapa y farmacias abiertas ahora actualizadas.">
+  <meta name="description" content="Farmacia de turno en Temuco hoy: dirección, horario, teléfono y cómo llegar.">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <meta name="author" content="farmaciastemuco.cl">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#e9ebec">
   <link rel="canonical" href="https://farmaciastemuco.cl/farmacia-de-turno-temuco">
   <link rel="alternate" hreflang="es-CL" href="https://farmaciastemuco.cl/farmacia-de-turno-temuco">
-  <meta property="og:title" content="Farmacia de turno en Temuco hoy | Abierta ahora y mapa">
-  <meta property="og:description" content="Consulta la farmacia de turno en Temuco hoy en Temuco con direccion, telefono, horario, mapa y farmacias abiertas ahora actualizadas.">
+  <meta property="og:title" content="Farmacia de turno en Temuco hoy">
+  <meta property="og:description" content="Farmacia de turno en Temuco hoy: dirección, horario, teléfono y cómo llegar.">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="es_CL">
   <meta property="og:url" content="https://farmaciastemuco.cl/farmacia-de-turno-temuco">
   <meta property="og:image" content="https://farmaciastemuco.cl/logo.png">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Farmacia de turno en Temuco hoy | Abierta ahora y mapa">
-  <meta name="twitter:description" content="Consulta la farmacia de turno en Temuco hoy en Temuco con direccion, telefono, horario, mapa y farmacias abiertas ahora actualizadas.">
+  <meta name="twitter:title" content="Farmacia de turno en Temuco hoy">
+  <meta name="twitter:description" content="Farmacia de turno en Temuco hoy: dirección, horario, teléfono y cómo llegar.">
   <meta name="twitter:image" content="https://farmaciastemuco.cl/logo.png">
   <!-- Favicon para Google Search y navegadores modernos -->
   <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2">
@@ -51,9 +51,8 @@
   <link rel="icon" type="image/png" sizes="48x48" href="/favicon.png?v=2">
   <!-- Apple Touch Icon para iOS -->
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="preload" href="/fonts/barlow-semi-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/barlow-400.woff2" as="font" type="font/woff2" crossorigin>
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-1SBYGQ5S26"></script>
   <script>
     window.dataLayer = window.dataLayer || [];
@@ -64,6 +63,9 @@
   <script src="app-config.js"></script>
 </head>
 <body>
+  <noscript>
+    <p class="aviso">Activa JavaScript para ver el turno de hoy, o revisa el <a href="https://seremienlinea.minsal.cl/asdigital/index.php?mfarmacias">buscador del MINSAL</a>.</p>
+  </noscript>
   <app-root></app-root>
 </body>
 </html>

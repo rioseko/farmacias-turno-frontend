@@ -1,40 +1,50 @@
-import { effect, Inject, Injectable, PLATFORM_ID, signal } from '@angular/core'
-import { isPlatformBrowser } from '@angular/common'
+import { DOCUMENT, isPlatformBrowser } from '@angular/common'
+import { effect, inject, Injectable, PLATFORM_ID, signal } from '@angular/core'
 
 export type Theme = 'light' | 'dark'
 
+/** Sigue la preferencia del sistema hasta que la persona elige un modo. */
 @Injectable({ providedIn: 'root' })
 export class ThemeService {
-  private readonly storageKey = 'theme'
-  private readonly isBrowser: boolean
+  // Clave nueva: la anterior guardaba "light" aunque nadie lo hubiera elegido.
+  private readonly storageKey = 'tema-elegido'
+  private readonly document = inject(DOCUMENT)
+  private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID))
   readonly theme = signal<Theme>('light')
 
-  constructor(@Inject(PLATFORM_ID) platformId: object) {
-    this.isBrowser = isPlatformBrowser(platformId)
-    this.theme.set(this.resolveInitial())
+  constructor() {
+    if (!this.isBrowser) return
+
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)')
+    this.theme.set(this.stored() ?? (media?.matches ? 'dark' : 'light'))
+    media?.addEventListener('change', (event) => {
+      if (!this.stored()) this.theme.set(event.matches ? 'dark' : 'light')
+    })
 
     effect(() => {
-      if (!this.isBrowser) return
-      const t = this.theme()
-      document.documentElement.classList.toggle('dark', t === 'dark')
-      try {
-        localStorage.setItem(this.storageKey, t)
-      } catch {}
+      const dark = this.theme() === 'dark'
+      this.document.documentElement.classList.toggle('dark', dark)
+      this.document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', dark ? '#1d2226' : '#e9ebec')
     })
   }
 
   toggle(): void {
-    this.theme.update((t) => (t === 'light' ? 'dark' : 'light'))
+    const next = this.theme() === 'light' ? 'dark' : 'light'
+    this.theme.set(next)
+    try {
+      localStorage.setItem(this.storageKey, next)
+    } catch {}
   }
 
-  private resolveInitial(): Theme {
-    if (!this.isBrowser) return 'light'
-
+  private stored(): Theme | null {
     try {
-      const stored = localStorage.getItem(this.storageKey)
-      if (stored === 'dark' || stored === 'light') return stored
-    } catch {}
-
-    return 'light'
+      const value = localStorage.getItem(this.storageKey)
+      if (value === 'dark' || value === 'light') return value
+      return localStorage.getItem('theme') === 'dark' ? 'dark' : null
+    } catch {
+      return null
+    }
   }
 }
