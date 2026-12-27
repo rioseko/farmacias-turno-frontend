@@ -1,403 +1,164 @@
-import { Injectable } from '@angular/core'
-import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http'
+import { Injectable, inject } from '@angular/core'
+import { HttpClient, HttpParams } from '@angular/common/http'
+import { firstValueFrom } from 'rxjs'
+import { map, timeout } from 'rxjs/operators'
 import { environment } from '../../environments/environment'
-import { Observable, forkJoin, from, of, throwError } from 'rxjs'
-import { catchError, concatMap, map, switchMap, timeout, toArray } from 'rxjs/operators'
 import { Farmacia } from '../models/farmacia'
+import { capitalizar, normalizarTelefono, normalizeText, separarDireccion } from '../utils/texto'
 
-interface FarmaciaApiResponse {
+export interface FarmaciaApiResponse {
+  fecha?: string
   local_id?: string
   local_nombre?: string
   comuna_nombre?: string
-  localidad_nombre?: string
   local_direccion?: string
   funcionamiento_hora_apertura?: string
   funcionamiento_hora_cierre?: string
   local_telefono?: string
-  local_lat?: string
-  local_lng?: string
 }
 
-interface FarmaciaRequestResult {
-  data: FarmaciaApiResponse[]
-  failed: boolean
+export type Coordenadas = { lat: number; lng: number }
+
+const TEMUCO = { west: -72.72, north: -38.66, east: -72.5, south: -38.82 }
+
+export function mapFarmacias(data: unknown, esDeTurno: boolean): Farmacia[] {
+  // Un cuerpo inesperado es un fallo de la fuente, no "cero farmacias".
+  if (!Array.isArray(data) || data.length === 0) {
+    throw new Error('Respuesta inesperada del MINSAL')
+  }
+
+  return (data as FarmaciaApiResponse[])
+    .filter((item) => normalizeText(item.comuna_nombre ?? '') === 'temuco')
+    .map((item) => {
+      const nombre = capitalizar(item.local_nombre ?? '') || 'Farmacia sin nombre informado'
+      const direccion = capitalizar(item.local_direccion ?? '')
+
+      return {
+        id: String(item.local_id || `${nombre}-${direccion}`),
+        nombre,
+        direccion,
+        telefono: normalizarTelefono(item.local_telefono),
+        horaApertura: (item.funcionamiento_hora_apertura ?? '').trim(),
+        horaCierre: (item.funcionamiento_hora_cierre ?? '').trim(),
+        fecha: normalizarFecha(item.fecha),
+        esDeTurno,
+      }
+    })
 }
 
-@Injectable({
-  providedIn: 'root',
-})
+/** Los turnos vienen como 2026-12-27 y los locales como 27-12-26. */
+export function normalizarFecha(value: string | undefined): string {
+  const text = (value ?? '').trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text
+  const match = text.match(/^(\d{2})-(\d{2})-(\d{2}|\d{4})$/)
+  return match ? `${match[3].length === 2 ? '20' : ''}${match[3]}-${match[2]}-${match[1]}` : ''
+}
+
+function coordenadasEnTemuco(rawLat: unknown, rawLng: unknown): Coordenadas | null {
+  const parse = (value: unknown) => Number.parseFloat(String(value ?? '').trim().replace(',', '.'))
+  const lat = parse(rawLat)
+  const lng = parse(rawLng)
+  const dentro =
+    lat >= TEMUCO.south && lat <= TEMUCO.north && lng >= TEMUCO.west && lng <= TEMUCO.east
+
+  return dentro ? { lat, lng } : null
+}
+
+@Injectable({ providedIn: 'root' })
 export class FarmaciasService {
-  private readonly geocodingUrl = 'https://nominatim.openstreetmap.org/search'
-  private readonly geocodingCachePrefix = 'farmacias-turno:geocode:temuco:'
-  private readonly temucoBounds = {
-    west: -72.69,
-    north: -38.69,
-    east: -72.53,
-    south: -38.79,
+  private readonly http = inject(HttpClient)
+  private readonly cachePrefix = 'farmacias-turno:direccion:temuco:'
+  private readonly ubicaciones = new Map<string, Promise<Coordenadas | null>>()
+  private cola: Promise<unknown> = Promise.resolve()
+
+  getTurnos(): Promise<Farmacia[]> {
+    return this.fetch(environment.apiTurnosUrl, true)
   }
 
-  constructor(private http: HttpClient) {}
-
-  getFarmacias(comuna: string = 'temuco'): Observable<Farmacia[]> {
-    const normalizedComuna = this.normalizeText(comuna)
-
-    return forkJoin({
-      turnos: this.fetchFarmacias(this.buildTimestampedUrl(environment.apiTurnosUrl)),
-      locales: this.fetchFarmacias(this.buildTimestampedUrl(environment.apiLocalesUrl)),
-    }).pipe(
-      switchMap(({ turnos, locales }) => {
-        if (turnos.failed && locales.failed) {
-          return throwError(() => new Error('No se pudo consultar la informacion de farmacias'))
-        }
-
-        const farmacias = this.mergeFarmacias(locales.data, turnos.data, normalizedComuna)
-        return this.resolveCoordinatesByAddress(farmacias, normalizedComuna)
-      })
-    )
+  getLocales(): Promise<Farmacia[]> {
+    return this.fetch(environment.apiLocalesUrl, false)
   }
 
-  private fetchFarmacias(url: string): Observable<FarmaciaRequestResult> {
-    return this.http.get<FarmaciaApiResponse[]>(url).pipe(
-      map((data) => {
-        if (!Array.isArray(data)) {
-          console.error('Respuesta inesperada del proxy:', data)
-          return {
-            data: [],
-            failed: true,
-          }
-        }
+  /**
+   * Ubica la dirección escrita con OpenStreetMap. No se usan las coordenadas del MINSAL: hay
+   * registros a varias cuadras de su dirección. Sin una coincidencia exacta devuelve null,
+   * porque es mejor no mostrar el pin que mostrarlo en otro lugar.
+   */
+  ubicar(direccion: string): Promise<Coordenadas | null> {
+    const { tipo, calle, numero } = separarDireccion(direccion)
+    if (!numero) return Promise.resolve(null)
 
-        return {
-          data,
-          failed: false,
-        }
-      }),
-      catchError(() =>
-        of({
-          data: [],
-          failed: true,
-        })
+    const query = `${tipo} ${calle} ${numero}, Temuco, Chile`.trim().replace(/\u2011/g, '-')
+    let ubicacion = this.ubicaciones.get(query)
+    if (!ubicacion) {
+      ubicacion = this.leerCache(query) ?? this.encolar(query)
+      this.ubicaciones.set(query, ubicacion)
+    }
+    return ubicacion
+  }
+
+  private fetch(url: string, esDeTurno: boolean): Promise<Farmacia[]> {
+    return firstValueFrom(
+      this.http.get<unknown>(`${url}?t=${Date.now()}`).pipe(
+        timeout(20000),
+        map((data) => mapFarmacias(data, esDeTurno))
       )
     )
   }
 
-  private mergeFarmacias(locales: FarmaciaApiResponse[], turnos: FarmaciaApiResponse[], normalizedComuna: string): Farmacia[] {
-    const farmaciasById = new Map<string, Farmacia>()
-
-    this.filterByComuna(locales, normalizedComuna).forEach((item) => {
-      const farmacia = this.mapApiFarmacia(item, false)
-      farmaciasById.set(farmacia.id, farmacia)
-    })
-
-    this.filterByComuna(turnos, normalizedComuna).forEach((item) => {
-      const farmaciaTurno = this.mapApiFarmacia(item, true)
-      const existing = farmaciasById.get(farmaciaTurno.id)
-
-      if (existing) {
-        farmaciasById.set(farmaciaTurno.id, {
-          ...existing,
-          nombre: existing.nombre || farmaciaTurno.nombre,
-          comuna: existing.comuna || farmaciaTurno.comuna,
-          localidad: existing.localidad || farmaciaTurno.localidad,
-          direccion: existing.direccion || farmaciaTurno.direccion,
-          telefono: existing.telefono || farmaciaTurno.telefono,
-          horario: existing.horario || farmaciaTurno.horario,
-          horaApertura: existing.horaApertura || farmaciaTurno.horaApertura,
-          horaCierre: existing.horaCierre || farmaciaTurno.horaCierre,
-          lat: existing.lat ?? farmaciaTurno.lat,
-          lng: existing.lng ?? farmaciaTurno.lng,
-          esDeTurno: true,
-          estaAbierta: existing.estaAbierta || farmaciaTurno.estaAbierta,
-        })
-        return
-      }
-
-      farmaciasById.set(farmaciaTurno.id, farmaciaTurno)
-    })
-
-    return Array.from(farmaciasById.values()).sort((a, b) => this.compareFarmacias(a, b))
-  }
-
-  private filterByComuna(data: FarmaciaApiResponse[], normalizedComuna: string): FarmaciaApiResponse[] {
-    return data.filter((item) => this.normalizeText(item.comuna_nombre || '') === normalizedComuna)
-  }
-
-  private mapApiFarmacia(item: FarmaciaApiResponse, esDeTurno: boolean): Farmacia {
-    const coordinates = this.normalizeCoordinates(item.local_lat, item.local_lng)
-    const horaApertura = String(item.funcionamiento_hora_apertura || '').trim()
-    const horaCierre = String(item.funcionamiento_hora_cierre || '').trim()
-    const fallbackId = `${item.local_nombre || ''}-${item.local_direccion || ''}`.trim()
-
-    return {
-      id: String(item.local_id || fallbackId),
-      nombre: String(item.local_nombre || '').trim(),
-      comuna: String(item.comuna_nombre || '').trim(),
-      localidad: String(item.localidad_nombre || '').trim(),
-      direccion: String(item.local_direccion || '').trim(),
-      telefono: this.normalizePhone(item.local_telefono),
-      horario: this.buildHorario(horaApertura, horaCierre),
-      horaApertura,
-      horaCierre,
-      esDeTurno,
-      estaAbierta: this.isOpenAtCurrentTime(horaApertura, horaCierre),
-      lat: coordinates?.lat ?? null,
-      lng: coordinates?.lng ?? null,
-    }
-  }
-
-  private buildHorario(apertura: string, cierre: string): string {
-    const a = (apertura || '').trim()
-    const c = (cierre || '').trim()
-
-    if (a === '00:00:00' && c === '00:00:00') {
-      return '24 horas'
-    }
-
-    if (a && c) return `${a} - ${c}`
-    if (a || c) return a || c
-    return ''
-  }
-
-  private normalizeText(value: string): string {
-    return String(value || '')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .trim()
-      .toLowerCase()
-  }
-
-  private normalizePhone(value: unknown): string {
-    const phone = String(value || '').trim()
-
-    if (phone === '+56' || phone === '+560') {
-      return ''
-    }
-
-    return phone
-  }
-
-  private normalizeCoordinates(rawLat: unknown, rawLng: unknown): Pick<Farmacia, 'lat' | 'lng'> | null {
-    const lat = this.parseCoordinate(rawLat)
-    const lng = this.parseCoordinate(rawLng)
-
-    if (lat === null || lng === null) {
-      return null
-    }
-
-    if (this.isWithinChile(lat, lng)) {
-      return { lat, lng }
-    }
-
-    if (this.isWithinChile(lng, lat)) {
-      return { lat: lng, lng: lat }
-    }
-
-    if (this.isWithinWorld(lat, lng) && lat !== 0 && lng !== 0) {
-      return { lat, lng }
-    }
-
-    return null
-  }
-
-  private parseCoordinate(value: unknown): number | null {
-    if (value === null || value === undefined || value === '') {
-      return null
-    }
-
-    const parsed = Number(String(value).trim().replace(',', '.').replace(/,+$/, ''))
-    return Number.isFinite(parsed) ? parsed : null
-  }
-
-  private isWithinChile(lat: number, lng: number): boolean {
-    return lat >= -56 && lat <= -17 && lng >= -76 && lng <= -66
-  }
-
-  private isWithinWorld(lat: number, lng: number): boolean {
-    return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
-  }
-
-  private buildTimestampedUrl(baseUrl: string): string {
-    const separator = baseUrl.includes('?') ? '&' : '?'
-    return `${baseUrl}${separator}t=${Date.now()}`
-  }
-
-  private getCurrentMinutesInChile(): number {
-    const formatter = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'America/Santiago',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    })
-
-    const parts = formatter.formatToParts(new Date())
-    const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? '0')
-    const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? '0')
-
-    return (hour * 60) + minute
-  }
-
-  private toMinutes(time: string): number | null {
-    const match = String(time || '').trim().match(/^(\d{2}):(\d{2})(?::\d{2})?$/)
-    if (!match) {
-      return null
-    }
-
-    const hours = Number(match[1])
-    const minutes = Number(match[2])
-
-    if (!Number.isFinite(hours) || !Number.isFinite(minutes)) {
-      return null
-    }
-
-    return (hours * 60) + minutes
-  }
-
-  private isOpenAtCurrentTime(apertura: string, cierre: string): boolean {
-    const openingMinutes = this.toMinutes(apertura)
-    const closingMinutes = this.toMinutes(cierre)
-
-    if (openingMinutes === null || closingMinutes === null) {
-      return false
-    }
-
-    if (openingMinutes === 0 && closingMinutes === 0) {
-      return true
-    }
-
-    const currentMinutes = this.getCurrentMinutesInChile()
-
-    if (closingMinutes < openingMinutes) {
-      return currentMinutes >= openingMinutes || currentMinutes <= closingMinutes
-    }
-
-    return currentMinutes >= openingMinutes && currentMinutes <= closingMinutes
-  }
-
-  private compareFarmacias(a: Farmacia, b: Farmacia): number {
-    if (a.esDeTurno !== b.esDeTurno) {
-      return a.esDeTurno ? -1 : 1
-    }
-
-    if (a.estaAbierta !== b.estaAbierta) {
-      return a.estaAbierta ? -1 : 1
-    }
-
-    return a.nombre.localeCompare(b.nombre, 'es')
-  }
-
-  private resolveCoordinatesByAddress(farmacias: Farmacia[], normalizedComuna: string): Observable<Farmacia[]> {
-    if (normalizedComuna !== 'temuco' || !farmacias.length) {
-      return of(farmacias)
-    }
-
-    return from(farmacias).pipe(
-      concatMap((farmacia) => this.resolveFarmaciaAddressCoordinates(farmacia)),
-      toArray()
-    )
-  }
-
-  private resolveFarmaciaAddressCoordinates(farmacia: Farmacia): Observable<Farmacia> {
-    if (farmacia.lat !== null && farmacia.lng !== null) {
-      return of(farmacia)
-    }
-
-    const query = this.buildTemucoAddressQuery(farmacia.direccion)
-
-    if (!query) {
-      return of(farmacia)
-    }
-
-    const cached = this.readCachedCoordinates(query)
-    if (cached) {
-      return of({
-        ...farmacia,
-        lat: cached.lat,
-        lng: cached.lng,
-      })
-    }
-
-    return this.geocodeTemucoAddress(query).pipe(
-      map((coordinates) => {
-        if (!coordinates) {
-          return farmacia
-        }
-
-        this.writeCachedCoordinates(query, coordinates)
-        return {
-          ...farmacia,
-          lat: coordinates.lat,
-          lng: coordinates.lng,
-        }
-      }),
-      catchError(() => of(farmacia))
-    )
-  }
-
-  private geocodeTemucoAddress(query: string): Observable<Pick<Farmacia, 'lat' | 'lng'> | null> {
-    const params = new HttpParams()
-      .set('q', query)
-      .set('format', 'jsonv2')
-      .set('limit', '1')
-      .set('countrycodes', 'cl')
-      .set('bounded', '1')
-      .set(
-        'viewbox',
-        `${this.temucoBounds.west},${this.temucoBounds.north},${this.temucoBounds.east},${this.temucoBounds.south}`
-      )
-
-    return this.http
-      .get<Array<{ lat: string; lon: string }>>(this.geocodingUrl, {
-        params,
-        headers: new HttpHeaders({
-          'Accept-Language': 'es',
-        }),
-      })
-      .pipe(
-        timeout(2500),
-        map((results) => {
-          const first = results[0]
-          if (!first) {
-            return null
-          }
-
-          return this.normalizeCoordinates(first.lat, first.lon)
-        })
-      )
-  }
-
-  private buildTemucoAddressQuery(direccion: string): string | null {
-    const cleaned = String(direccion || '')
-      .replace(/\bN[°ºª]\s*/gi, ' ')
-      .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-
-    if (!cleaned) {
-      return null
-    }
-
-    return `${cleaned}, Temuco, Chile`
-  }
-
-  private readCachedCoordinates(query: string): Pick<Farmacia, 'lat' | 'lng'> | null {
+  private leerCache(query: string): Promise<Coordenadas> | null {
     try {
-      const raw = window.localStorage.getItem(`${this.geocodingCachePrefix}${query}`)
-      if (!raw) {
-        return null
-      }
-
-      const parsed = JSON.parse(raw) as { lat?: unknown; lng?: unknown }
-      return this.normalizeCoordinates(parsed.lat, parsed.lng)
+      const cached = JSON.parse(localStorage.getItem(this.cachePrefix + query) ?? 'null')
+      const coords = coordenadasEnTemuco(cached?.lat, cached?.lng)
+      return coords && Promise.resolve(coords)
     } catch {
       return null
     }
   }
 
-  private writeCachedCoordinates(query: string, coordinates: Pick<Farmacia, 'lat' | 'lng'>): void {
+  /** De a una y separadas: Nominatim admite como máximo una consulta por segundo. */
+  private encolar(query: string): Promise<Coordenadas | null> {
+    const consulta = this.cola.then(() => this.geocode(query))
+    this.cola = consulta.then(() => new Promise((resolve) => setTimeout(resolve, 1100)))
+    return consulta
+  }
+
+  private async geocode(query: string): Promise<Coordenadas | null> {
     try {
-      window.localStorage.setItem(`${this.geocodingCachePrefix}${query}`, JSON.stringify(coordinates))
+      const params = new HttpParams({
+        fromObject: {
+          q: query,
+          format: 'jsonv2',
+          limit: '1',
+          addressdetails: '1',
+          countrycodes: 'cl',
+          bounded: '1',
+          viewbox: `${TEMUCO.west},${TEMUCO.north},${TEMUCO.east},${TEMUCO.south}`,
+        },
+      })
+      const [first] = await firstValueFrom(
+        this.http
+          .get<Array<{ lat: string; lon: string; address?: { house_number?: string } }>>(
+            'https://nominatim.openstreetmap.org/search',
+            { params }
+          )
+          .pipe(timeout(8000))
+      )
+      // Sin número, el resultado es solo la calle y el pin quedaría en cualquier parte de ella.
+      if (!first?.address?.house_number) return null
+
+      const coords = coordenadasEnTemuco(first.lat, first.lon)
+      if (coords) this.guardarCache(query, coords)
+      return coords
     } catch {
-      return
+      this.ubicaciones.delete(query)
+      return null
     }
+  }
+
+  private guardarCache(query: string, coords: Coordenadas): void {
+    try {
+      localStorage.setItem(this.cachePrefix + query, JSON.stringify(coords))
+    } catch {}
   }
 }

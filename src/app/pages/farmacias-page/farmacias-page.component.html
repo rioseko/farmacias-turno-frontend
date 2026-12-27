@@ -1,343 +1,161 @@
-<a class="skip-link" href="#contenido-principal">Saltar al contenido principal</a>
+<a class="saltar" href="/farmacia-de-turno-temuco#contenido-principal">Saltar al contenido</a>
 
-<div class="page-shell min-h-[100dvh] text-[#111111] dark:text-[#e4e4e7]">
-  <div class="mx-auto max-w-[88rem] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
-    <header class="pb-5">
-    <nav aria-label="Breadcrumb" class="breadcrumb-bar">
-      <ol class="flex flex-wrap items-center gap-2 text-[#787774] dark:text-[#a1a1aa]" itemscope itemtype="https://schema.org/BreadcrumbList">
-        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem">
-          <a itemprop="item" href="/" class="transition hover:text-[#111111] dark:hover:text-[#e4e4e7] hover:underline">
-            <span itemprop="name">Inicio</span>
-          </a>
-          <meta itemprop="position" content="1">
-        </li>
-        <li aria-hidden="true">/</li>
-        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem" class="font-medium text-[#2f3437] dark:text-[#d4d4d8]">
-          <span itemprop="name">Farmacia de turno en Temuco</span>
-          <meta itemprop="position" content="2">
-        </li>
-      </ol>
-      <app-theme-toggle />
-    </nav>
+<ng-template #iconoLlamar>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15 15 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25c1.1.37 2.3.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.500a1 1 0 0 1 1 1c0 1.200.2 2.400.57 3.600a1 1 0 0 1-.25 1z" /></svg>
+</ng-template>
+<ng-template #iconoRuta>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 3 3 10.500l7.500 3 3 7.500z" /></svg>
+</ng-template>
 
-      <div class="hero-layout mt-6 grid gap-6 xl:items-start">
-        <div class="hero-intro">
-          <p class="eyebrow">Temuco / Información del dia {{ pageDateLabel }}</p>
-          <h1 class="hero-title">Farmacias de turno y farmacias abiertas hoy {{ pageDateLabel }} en Temuco.</h1>
-          <p class="hero-copy">
-            Consulta primero la farmacia de turno y luego confirma direccion, telefono, horario y mapa. La pagina esta pensada para responder rapido cuando necesitas decidir desde el telefono.
-          </p>
+<div class="pagina">
+  <header class="cabecera">
+    <h1>Farmacia de turno en Temuco</h1>
+    <p>{{ fechaLabel() }}</p>
+    <app-theme-toggle />
+  </header>
 
-          <div class="hero-metrics" aria-label="Resumen del dia">
-            <article class="summary-box summary-box--hero">
-              <span>De turno</span>
-              <strong>{{ farmaciasDeTurno.length }}</strong>
-            </article>
-            <article class="summary-box summary-box--hero">
-              <span>Abiertas ahora</span>
-              <strong>{{ farmaciasAbiertasAhora }}</strong>
-            </article>
+  <main id="contenido-principal" class="cuerpo" tabindex="-1">
+    <section class="respuesta" aria-live="polite" [attr.aria-busy]="cargaTurnos() === 'cargando'">
+      @if (cargaTurnos() === 'cargando') {
+        <div class="placa placa--espera"><p class="placa__calle placa__calle--media">Buscando la farmacia de turno</p></div>
+        <div class="ficha ficha--espera"><p>Consultando el listado del Ministerio de Salud.</p></div>
+      } @else if (cargaTurnos() === 'error') {
+        <div class="ficha ficha--problema">
+          <h2>No pudimos consultar los turnos</h2>
+          <p>El listado del Ministerio de Salud no respondió. Sí puede haber farmacias de turno: reintenta o búscalas en el sitio oficial.</p>
+          <div class="acciones">
+            <button type="button" class="btn" (click)="cargar()">Reintentar</button>
+            <a class="btn btn--linea" href="https://seremienlinea.minsal.cl/asdigital/index.php?mfarmacias" target="_blank" rel="noopener">Ver en el MINSAL</a>
           </div>
-
-          <nav aria-label="Navegacion interna" class="hero-links">
-            <a class="subtle-link" href="#mapa" (click)="scrollToSection($event, 'mapa')">Ver mapa</a>
-            <a class="subtle-link" href="#listado" (click)="scrollToSection($event, 'listado')">Ver listado</a>
-            <a class="subtle-link" href="#preguntas-frecuentes" (click)="scrollToSection($event, 'preguntas-frecuentes')">Preguntas frecuentes</a>
-          </nav>
         </div>
+      } @else {
+        @if (sinActualizarDesde(); as hora) {
+          <p class="aviso">No pudimos actualizar. Estos datos son de las {{ hora }}. <button type="button" (click)="cargar()">Reintentar</button></p>
+        }
+        @switch (situacion()) {
+          @case ('solo-permanente') {
+            <p class="aviso">El MINSAL no publica un turno para hoy en Temuco. Esta farmacia figura con atención las 24 horas.</p>
+          }
+          @case ('vencido') {
+            <p class="aviso"><strong>Datos desactualizados.</strong> El último turno publicado es del {{ ultimaFecha() }}. Llama antes de ir o revisa el <a href="https://seremienlinea.minsal.cl/asdigital/index.php?mfarmacias" target="_blank" rel="noopener">sitio del MINSAL</a>.</p>
+          }
+        }
 
-        <aside class="hero-sheet hero-sheet--priority">
-          <p class="eyebrow">Resumen</p>
-
-          @if (loading && farmacias.length === 0) {
-            <div class="skeleton-stack" aria-hidden="true">
-              <div class="skeleton-line skeleton-line--short"></div>
-              <div class="skeleton-line skeleton-line--long"></div>
-              <div class="skeleton-line skeleton-line--medium"></div>
-              <div class="skeleton-box"></div>
+        @if (principal(); as f) {
+          @let dir = placa(f);
+          @let est = estadoDe(f);
+          <div class="placa" [class.placa--vencida]="situacion() === 'vencido'">
+            @if (dir.tipo) { <p class="placa__tipo">{{ dir.tipo }}</p> }
+            <p class="placa__calle" [class.placa__calle--media]="dir.calle.length > 13" [class.placa__calle--larga]="dir.calle.length > 24">{{ dir.calle }}</p>
+            <div class="placa__pie">
+              <p class="placa__numero">{{ dir.numero }}</p>
+              <p class="placa__rotulo">{{ rotulo(f) }}</p>
             </div>
-          } @else {
-            <div class="grid gap-3">
-              <div class="utility-row">
-                <span>Actualizado</span>
-                <strong>{{ updatedLabel }}</strong>
-              </div>
-              <div class="utility-row">
-                <span>Farmacias de turno</span>
-                <strong>{{ farmaciasDeTurno.length }}</strong>
-              </div>
-              <div class="utility-row">
-                <span>Abiertas ahora</span>
-                <strong>{{ farmaciasAbiertasAhora }}</strong>
-              </div>
+            @if (dir.resto) { <p class="placa__resto">{{ dir.resto }}</p> }
+          </div>
+          <div class="ficha">
+            <h2>{{ f.nombre }}</h2>
+            <p class="ficha__estado">
+              @if (est.abierta === null) { {{ est.detalle }} } @else {
+                <strong>{{ est.abierta ? 'Abierta ahora' : 'Cerrada' }}</strong>, {{ est.detalle }}
+              }
+            </p>
+            <div class="acciones">
+              @if (f.telefono) {
+                <a class="btn" [href]="telefonoHref(f.telefono)"><ng-container [ngTemplateOutlet]="iconoLlamar" />Llamar</a>
+              }
+              <a class="btn" [class.btn--linea]="f.telefono" [href]="rutaHref(f)" target="_blank" rel="noopener"><ng-container [ngTemplateOutlet]="iconoRuta" />Cómo llegar</a>
             </div>
+            <p class="ficha__telefono">{{ f.telefono ? 'Teléfono ' + telefonoVisible(f.telefono) : 'Teléfono no informado' }}</p>
+            @if (nota(f); as n) { <p class="nota">{{ n }}</p> }
+          </div>
+        } @else {
+          <div class="ficha ficha--problema">
+            <h2>No hay turnos publicados para Temuco</h2>
+            <p>El Ministerio de Salud respondió, pero su listado no incluye a Temuco en este momento.</p>
+            <div class="acciones">
+              <button type="button" class="btn" (click)="cargar()">Volver a consultar</button>
+              <a class="btn btn--linea" href="https://seremienlinea.minsal.cl/asdigital/index.php?mfarmacias" target="_blank" rel="noopener">Ver en el MINSAL</a>
+            </div>
+          </div>
+        }
+      }
+    </section>
 
-            @if (farmaciasDeTurno.length > 0) {
-              <div class="priority-note">
-                <p class="priority-note__label">Primera farmacia de turno</p>
-                <h2 class="priority-note__title">{{ farmaciasDeTurno[0].nombre }}</h2>
-                <p class="priority-note__text">{{ farmaciasDeTurno[0].direccion || 'Direccion no informada' }}</p>
+    <section id="listado" class="listado" aria-labelledby="listado-titulo">
+      <div class="listado__cabecera">
+        <h2 id="listado-titulo">Más farmacias</h2>
+        <div class="selector" role="group" aria-label="Farmacias que se muestran">
+          <button type="button" [attr.aria-pressed]="vista() === 'turno'" (click)="ver('turno')">De turno</button>
+          <button type="button" [attr.aria-pressed]="vista() === 'todas'" (click)="ver('todas')">Todas</button>
+        </div>
+      </div>
 
-                 <div class="priority-note__actions">
-                   @if (farmaciasDeTurno[0].telefono) {
-                    <a class="action-button action-button--primary" href="tel:{{ cleanPhone(farmaciasDeTurno[0].telefono) }}">
-                      <span class="button-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" focusable="false">
-                          <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.11.37 2.29.56 3.5.56a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.85 21 3 13.15 3 3.99a1 1 0 0 1 1-1H7.5a1 1 0 0 1 1 1c0 1.21.19 2.39.56 3.5a1 1 0 0 1-.24 1.01l-2.2 2.29Z" fill="currentColor" />
-                        </svg>
-                      </span>
-                      <span>Llamar</span>
-                    </a>
-                  }
-                    <a class="action-button action-button--secondary" href="#listado" (click)="scrollToSection($event, 'listado')">Ver listado</a>
-                 </div>
-                </div>
-            } @else {
-              <div class="priority-note priority-note--muted">
-                <p class="priority-note__label">Sin prioridad visible</p>
-                <h2 class="priority-note__title">Revisa el listado completo del dia</h2>
-                <p class="priority-note__text">Si hoy no aparece una farmacia marcada como de turno, puedes mirar todas las farmacias disponibles y usar el mapa para ubicar la mas cercana.</p>
-              </div>
+      <ul>
+        @for (f of filas(); track f.id) {
+          @let est = estadoDe(f);
+          <li>
+            <div>
+              <h3>{{ f.direccion || 'Dirección no informada' }}</h3>
+              <p>{{ f.nombre }}</p>
+              <p>
+                @if (est.abierta === null) { {{ est.detalle }} } @else {
+                  <strong>{{ est.abierta ? 'Abierta' : 'Cerrada' }}</strong>, {{ est.detalle }}
+                }
+                @if (vista() === 'todas' && f.esDeTurno && est.abierta !== null) { ({{ rotulo(f) === 'De turno' ? 'de turno' : 'urgencia' }}) }
+              </p>
+              @if (nota(f); as n) { <p class="nota">{{ n }}</p> }
+            </div>
+            <div class="fila__acciones">
+              @if (f.telefono) {
+                <a [href]="telefonoHref(f.telefono)" [attr.aria-label]="'Llamar a ' + f.nombre"><ng-container [ngTemplateOutlet]="iconoLlamar" />Llamar</a>
+              }
+              <a [href]="rutaHref(f)" target="_blank" rel="noopener" [attr.aria-label]="'Cómo llegar a ' + f.nombre"><ng-container [ngTemplateOutlet]="iconoRuta" />Cómo llegar</a>
+            </div>
+          </li>
+        }
+      </ul>
+
+      <div role="status">
+        @if (vista() === 'todas') {
+          @switch (cargaLocales()) {
+            @case ('cargando') { <p class="listado__nota">Consultando las demás farmacias.</p> }
+            @case ('error') {
+              <p class="aviso">No pudimos cargar las demás farmacias. <button type="button" (click)="cargarLocales()">Reintentar</button></p>
+            }
+            @case ('listo') {
+              @if (locales().length === 0) { <p class="listado__nota">El MINSAL no informa hoy otras farmacias en Temuco. Puede haber más abiertas.</p> }
             }
           }
-        </aside>
+        } @else if (cargaTurnos() === 'cargando') {
+          <p class="listado__nota">Consultando el listado.</p>
+        } @else if (cargaTurnos() === 'error') {
+          <p class="listado__nota">Los turnos no están disponibles por ahora.</p>
+        } @else if (principal() && filas().length === 0) {
+          <p class="listado__nota">No hay otra farmacia de turno publicada para hoy.</p>
+        }
       </div>
-    </header>
+    </section>
 
-    @if (error) {
-      <div class="status-banner status-banner--error">
-        <div>
-          <strong>No se pudo cargar la informacion.</strong>
-          <p>Intenta nuevamente para recuperar el listado y el mapa del dia.</p>
-        </div>
-        <button type="button" class="action-button action-button--secondary" (click)="load()">Reintentar</button>
+    <section id="mapa" class="zona-mapa" aria-label="Mapa de farmacias">
+      <app-mapa [farmacias]="visibles()" [principalId]="principal()?.id" />
+    </section>
+
+    <section id="preguntas-frecuentes" class="preguntas">
+      <h2>Preguntas frecuentes</h2>
+      <div>
+        @for (p of preguntas(); track p.pregunta) {
+          <details>
+            <summary><h3>{{ p.pregunta }}</h3></summary>
+            <p>{{ p.respuesta }}</p>
+          </details>
+        }
       </div>
-    }
+    </section>
+  </main>
 
-    <main id="contenido-principal" class="grid gap-12">
-      <section class="grid gap-6 xl:grid-cols-[minmax(0,1.25fr)_minmax(340px,0.82fr)] xl:items-start">
-        <article id="mapa" class="surface-block map-section">
-          <div class="section-header">
-            <div>
-              <p class="eyebrow">Mapa</p>
-              <h2 class="section-title">Ubicaciones disponibles en Temuco</h2>
-              <p class="section-copy">El mapa sirve para confirmar la ubicacion antes de salir. El listado mantiene primero la informacion que mas se necesita: estado, telefono y direccion.</p>
-            </div>
-
-            <div class="grid gap-3">
-              <label class="toggle-control">
-                <input type="checkbox" [checked]="mostrarTodas" (change)="toggleMostrarTodas($event)">
-                <span>Mostrar todas las farmacias del dia</span>
-              </label>
-            </div>
-          </div>
-
-          <div class="map-frame">
-            <div class="map-wrap">
-              <div #map class="map-canvas"></div>
-
-              @if (loading && farmacias.length === 0) {
-                <div class="map-skeleton" aria-hidden="true"></div>
-              }
-            </div>
-          </div>
-        </article>
-
-        <aside id="listado" class="surface-block xl:sticky xl:top-6">
-          <div class="section-header section-header--compact">
-            <div>
-              <p class="eyebrow">Listado</p>
-              <h2 class="section-title">{{ visibleListTitle }}</h2>
-            </div>
-
-            @if (!loading || farmacias.length > 0) {
-              <div class="meta-box meta-box--compact">
-                <span>Resultados</span>
-                <strong>{{ farmaciasVisibles.length }}</strong>
-              </div>
-            }
-          </div>
-
-          @if (loading && farmacias.length === 0) {
-            <div class="grid gap-3" aria-hidden="true">
-              @for (_ of [1, 2, 3]; track $index) {
-                <div class="list-skeleton-card">
-                  <div class="skeleton-line skeleton-line--medium"></div>
-                  <div class="skeleton-line skeleton-line--short"></div>
-                  <div class="skeleton-line skeleton-line--long"></div>
-                  <div class="skeleton-line skeleton-line--long"></div>
-                  <div class="skeleton-actions">
-                    <div class="skeleton-button"></div>
-                    <div class="skeleton-button"></div>
-                  </div>
-                </div>
-              }
-            </div>
-          } @else if (farmaciasVisibles.length > 0) {
-            <div class="grid gap-3 md:grid-cols-2">
-              <div class="summary-box">
-                <span>Vista</span>
-                <strong>{{ mostrarTodas ? 'Todas las farmacias del dia' : 'Solo farmacias de turno' }}</strong>
-              </div>
-              <div class="summary-box">
-                <span>Abiertas ahora</span>
-                <strong>{{ farmaciasVisiblesAbiertasAhora }}</strong>
-              </div>
-            </div>
-
-            <ul class="pharmacy-list">
-              @for (f of farmaciasVisibles; track trackFarmacia($index, f)) {
-                <li class="pharmacy-card">
-                  <div class="pharmacy-card__head">
-                    <div>
-                      <h3 class="pharmacy-card__title">{{ f.nombre }}</h3>
-                      <p class="pharmacy-card__place">{{ f.localidad || f.comuna || 'Temuco' }}</p>
-                    </div>
-
-                    <div class="pharmacy-card__badges">
-                      @if (f.esDeTurno) {
-                        <span class="status-pill status-pill--turno">De turno</span>
-                      }
-                      <span class="status-pill" [class.status-pill--open]="f.estaAbierta" [class.status-pill--closed]="!f.estaAbierta">
-                        {{ f.estaAbierta ? 'Abierta' : 'Cerrada' }}
-                      </span>
-                    </div>
-                  </div>
-
-                  <dl class="info-list">
-                    <div class="info-list__row">
-                      <dt>Horario</dt>
-                      <dd>
-                        <span class="info-value-icon" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" focusable="false">
-                            <path d="M12 6.5a1 1 0 0 1 1 1V12l2.8 1.68a1 1 0 1 1-1.02 1.72l-3.28-1.97A1 1 0 0 1 11 12V7.5a1 1 0 0 1 1-1Zm0-4.5a10 10 0 1 1 0 20 10 10 0 0 1 0-20Zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Z" fill="currentColor" />
-                          </svg>
-                        </span>
-                        <span>{{ formatHorario(f.horario) || 'No informado' }}</span>
-                      </dd>
-                    </div>
-                    <div class="info-list__row">
-                      <dt>Direccion</dt>
-                      <dd>
-                        <span class="info-value-icon" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" focusable="false">
-                            <path d="M12 2a6 6 0 0 1 6 6c0 4.15-4.55 10.43-5.46 11.65a.67.67 0 0 1-1.08 0C10.55 18.43 6 12.15 6 8a6 6 0 0 1 6-6Zm0 8.5A2.5 2.5 0 1 0 12 5.5a2.5 2.5 0 0 0 0 5Z" fill="currentColor" />
-                          </svg>
-                        </span>
-                        <span>{{ f.direccion || 'No informada' }}</span>
-                      </dd>
-                    </div>
-                    <div class="info-list__row">
-                      <dt>Telefono</dt>
-                      <dd>
-                        <span class="info-value-icon" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" focusable="false">
-                            <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.11.37 2.29.56 3.5.56a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.85 21 3 13.15 3 3.99a1 1 0 0 1 1-1H7.5a1 1 0 0 1 1 1c0 1.21.19 2.39.56 3.5a1 1 0 0 1-.24 1.01l-2.2 2.29Z" fill="currentColor" />
-                          </svg>
-                        </span>
-                        @if (f.telefono) {
-                          <a class="inline-link" href="tel:{{ cleanPhone(f.telefono) }}">{{ f.telefono }}</a>
-                        } @else {
-                          <span>No informado</span>
-                        }
-                      </dd>
-                    </div>
-                  </dl>
-
-                  <div class="pharmacy-card__actions">
-                    @if (f.telefono) {
-                      <a class="action-button action-button--primary" href="tel:{{ cleanPhone(f.telefono) }}">
-                        <span class="button-icon" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" focusable="false">
-                            <path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.01-.24c1.11.37 2.29.56 3.5.56a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.85 21 3 13.15 3 3.99a1 1 0 0 1 1-1H7.5a1 1 0 0 1 1 1c0 1.21.19 2.39.56 3.5a1 1 0 0 1-.24 1.01l-2.2 2.29Z" fill="currentColor" />
-                          </svg>
-                        </span>
-                        <span>Llamar</span>
-                      </a>
-                    } @else {
-                      <span class="action-button action-button--disabled">Telefono no informado</span>
-                    }
-
-                    <button
-                      type="button"
-                      class="action-button action-button--secondary"
-                      [class.action-button--disabled]="f.lat === null || f.lng === null"
-                      [disabled]="f.lat === null || f.lng === null"
-                      (click)="focusFarmaciaOnMap(f)">
-                      <span class="button-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" focusable="false">
-                          <path d="M15 5.76 9 3 3 5.76v14.48l6-2.76 6 2.76 6-2.76V3l-6 2.76Zm0 2.2 4-1.84v9.84l-4 1.84V7.96ZM5 6.12l3-1.38v9.84l-3 1.38V6.12Zm5 8.46V4.74l4 1.84v9.84l-4-1.84Z" fill="currentColor" />
-                        </svg>
-                      </span>
-                      <span>{{ f.lat !== null && f.lng !== null ? 'Ver mapa' : 'Sin ubicación disponible' }}</span>
-                    </button>
-                  </div>
-                </li>
-              }
-            </ul>
-          } @else if (!error) {
-            <div class="empty-block">
-              <h2 class="section-title">No hay farmacias para mostrar</h2>
-              @if (!mostrarTodas && farmacias.length > 0) {
-                <p class="section-copy">Activa la vista completa para revisar tambien las farmacias abiertas o cerradas del dia en Temuco.</p>
-                <button type="button" class="action-button action-button--secondary" (click)="showAllFarmacias()">Mostrar todas las farmacias del dia</button>
-              } @else {
-                <p class="section-copy">Intenta nuevamente en unos minutos para revisar si hay nuevos locales disponibles para Temuco.</p>
-                <button type="button" class="action-button action-button--secondary" (click)="load()">Actualizar listado</button>
-              }
-            </div>
-          }
-        </aside>
-      </section>
-
-      <section class="grid gap-8 lg:grid-cols-2">
-        <article class="surface-block">
-          <p class="eyebrow">Como usar</p>
-          <h2 class="section-title">Que conviene revisar primero cuando necesitas una farmacia abierta</h2>
-
-          <div class="mt-4 grid gap-4">
-            <p>La pagina muestra primero la farmacia de turno porque suele ser la respuesta mas util cuando la busqueda es urgente.</p>
-            <p>Si necesitas comparar alternativas, activa la vista completa y revisa si los locales del dia estan abiertos o cerrados antes de llamar o salir.</p>
-            <p>El orden recomendado es simple: turno, estado actual, telefono y luego mapa.</p>
-          </div>
-        </article>
-
-        <section id="preguntas-frecuentes" class="faq-block">
-          <p class="eyebrow">Preguntas frecuentes</p>
-          <h2 class="section-title">Respuestas directas para una consulta rapida</h2>
-
-          <div class="faq-list">
-            <article class="faq-item">
-              <h3 class="faq-item__title">Que farmacia esta de turno hoy en Temuco</h3>
-              <p>En esta pagina puedes revisar el listado de farmacias de turno de hoy en Temuco, con ubicacion, direccion, telefono y horario.</p>
-            </article>
-            <article class="faq-item">
-              <h3 class="faq-item__title">Tambien se muestran farmacias que no estan de turno</h3>
-              <p>Si. Puedes activar la vista completa para ver todas las farmacias del dia en Temuco y distinguir si estan abiertas o cerradas.</p>
-            </article>
-            <article class="faq-item">
-              <h3 class="faq-item__title">De donde salen los datos</h3>
-              <p>Los datos se basan en la informacion publicada por la fuente oficial del Ministerio de Salud y se muestran enfocados solo en Temuco.</p>
-            </article>
-          </div>
-        </section>
-      </section>
-
-      <footer class="source-block">
-        <div>
-          <p class="eyebrow">Fuente oficial</p>
-          <h2 class="section-title">Informacion publicada para Temuco</h2>
-          <p class="section-copy">
-            Los turnos y locales publicados en esta pagina se basan en la informacion oficial del Ministerio de Salud para Temuco.
-            <a class="inline-link" href="https://datos.gob.cl/dataset/farmacias-en-chile/resource/df03f68f-ea2e-4430-adad-3e34cab332b7" target="_blank" rel="noopener noreferrer">Consultar fuente oficial MINSAL</a>
-          </p>
-        </div>
-
-        <nav class="footer-links" aria-label="Enlaces de apoyo">
-          <a class="subtle-link" href="#contenido-principal" (click)="scrollToSection($event, 'contenido-principal')">Volver al contenido</a>
-          <a class="subtle-link" href="#mapa" (click)="scrollToSection($event, 'mapa')">Ir al mapa</a>
-        </nav>
-      </footer>
-    </main>
-  </div>
+  <footer class="pie">
+    <p>Datos del Ministerio de Salud (MINSAL). <a href="https://datos.gob.cl/dataset/farmacias-en-chile/resource/df03f68f-ea2e-4430-adad-3e34cab332b7" target="_blank" rel="noopener noreferrer">Consultar la fuente oficial</a></p>
+    <p>Ubicación en el mapa: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">colaboradores de OpenStreetMap</a></p>
+  </footer>
 </div>

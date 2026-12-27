@@ -1,15 +1,12 @@
 export interface Farmacia {
   id: string
   nombre: string
-  comuna: string
-  localidad: string
   direccion: string
+  /** Número nacional sin prefijo internacional, o vacío si no fue informado. */
   telefono: string
-  horario: string
   horaApertura: string
   horaCierre: string
+  /** Fecha del registro en la fuente, como AAAA-MM-DD, o vacía si no viene. */
+  fecha: string
   esDeTurno: boolean
-  estaAbierta: boolean
-  lat: number | null
-  lng: number | null
 }

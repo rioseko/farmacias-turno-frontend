@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core'
+import { Injectable, signal } from '@angular/core'
 import { environment } from '../../environments/environment'
 
 declare global {
@@ -10,6 +10,7 @@ declare global {
   interface Window {
     __APP_CONFIG__?: AppConfig
     __initGoogleMaps?: () => void
+    gm_authFailure?: () => void
     google?: any
   }
 }
@@ -18,6 +19,8 @@ declare global {
   providedIn: 'root',
 })
 export class GoogleMapsLoaderService {
+  /** Google rechazó la clave. Lo informa después de cargar, fuera de la promesa. */
+  readonly rechazado = signal(false)
   private loadingPromise?: Promise<any>
   private readonly scriptId = 'google-maps-javascript-api'
   private readonly callbackName = '__initGoogleMaps'
@@ -43,6 +46,8 @@ export class GoogleMapsLoaderService {
         )
       )
     }
+
+    window.gm_authFailure = () => this.rechazado.set(true)
 
     this.loadingPromise = new Promise((resolve, reject) => {
       const timeoutId = window.setTimeout(() => {
@@ -82,6 +87,9 @@ export class GoogleMapsLoaderService {
 
       document.head.appendChild(script)
     }).catch((error) => {
+      // Permite reintentar: sin esto, un fallo puntual dejaba el mapa caído toda la visita.
+      this.loadingPromise = undefined
+      document.getElementById(this.scriptId)?.remove()
       console.error('[GoogleMapsLoader]', error)
       throw error
     })
